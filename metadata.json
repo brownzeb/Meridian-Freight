@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Freight",
+  "description": "Global international air freight, ocean container shipping, customs brokerage, and cross-border cargo logistics across the United States, United Kingdom, Germany, France, Netherlands, Italy, Spain, and wider Europe.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

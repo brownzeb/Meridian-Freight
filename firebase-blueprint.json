@@ -1,0 +1,349 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized platform administrator entry keyed by Firebase UID",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Customer or administrator profile stored under users/{uid}",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["customer", "admin"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Address": {
+      "title": "Address",
+      "description": "Saved delivery address under users/{uid}/addresses/{addressId}",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 40 },
+        "street": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "recipientName", "phone", "street", "city", "state", "country", "isDefault", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Procurement catalog product managed by the owner",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "originCountry": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "currentLocation": { "type": "string", "maxLength": 160 },
+        "priceUsd": { "type": "number" },
+        "estimatedWeightKg": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "isAvailable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "category", "originCountry", "priceUsd", "estimatedWeightKg", "stockQty", "imageUrl", "isAvailable", "createdAt", "updatedAt"]
+    },
+    "ShippingRate": {
+      "title": "ShippingRate",
+      "description": "Configurable international shipping rate per corridor and freight method",
+      "type": "object",
+      "properties": {
+        "originCountry": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "destinationCountry": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "method": { "type": "string", "enum": ["air", "sea", "express"] },
+        "pricePerKgUsd": { "type": "number" },
+        "minChargeUsd": { "type": "number" },
+        "handlingFeeUsd": { "type": "number" },
+        "exchangeRateNgnPerUsd": { "type": "number" },
+        "transitDaysMin": { "type": "number" },
+        "transitDaysMax": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["originCountry", "destinationCountry", "method", "pricePerKgUsd", "minChargeUsd", "handlingFeeUsd", "exchangeRateNgnPerUsd", "transitDaysMin", "transitDaysMax", "isActive", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer international shipping and procurement order",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "trackingNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "quantity": { "type": "number" },
+        "declaredValueUsd": { "type": "number" },
+        "weightKg": { "type": "number" },
+        "originCountry": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "destinationCountry": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "shippingMethod": { "type": "string", "enum": ["air", "sea", "express"] },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderPhone": { "type": "string", "maxLength": 40 },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recipientPhone": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "deliveryAddress": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "instructions": { "type": "string", "maxLength": 1000 },
+        "adminNotes": { "type": "string", "maxLength": 1000 },
+        "shippingCostUsd": { "type": "number" },
+        "handlingFeeUsd": { "type": "number" },
+        "totalCostUsd": { "type": "number" },
+        "totalCostNgn": { "type": "number" },
+        "exchangeRate": { "type": "number" },
+        "approvalStatus": { "type": "string", "enum": ["pending_review", "approved", "rejected", "cancelled"] },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "pending", "paid", "failed"] },
+        "paymentRef": { "type": "string", "maxLength": 120 },
+        "shipmentStatus": {
+          "type": "string",
+          "enum": [
+            "Order Received",
+            "Processing",
+            "Purchased",
+            "Received at Warehouse",
+            "Preparing for Shipment",
+            "Shipped",
+            "In Transit",
+            "Arrived at Destination Hub",
+            "Arrived in Nigeria",
+            "Customs Clearance",
+            "Ready for Pickup",
+            "Out for Delivery",
+            "Delivered"
+          ]
+        },
+        "estimatedDeliveryDate": { "type": "string", "maxLength": 40 },
+        "currentLocation": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderNumber",
+        "trackingNumber",
+        "customerId",
+        "customerName",
+        "customerEmail",
+        "productName",
+        "quantity",
+        "declaredValueUsd",
+        "weightKg",
+        "originCountry",
+        "destinationCountry",
+        "shippingMethod",
+        "recipientName",
+        "recipientPhone",
+        "deliveryAddress",
+        "shippingCostUsd",
+        "handlingFeeUsd",
+        "totalCostUsd",
+        "totalCostNgn",
+        "exchangeRate",
+        "approvalStatus",
+        "paymentStatus",
+        "shipmentStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrackingEvent": {
+      "title": "TrackingEvent",
+      "description": "Chronological milestone entry under orders/{orderId}/trackingHistory/{eventId}",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 500 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "status", "location", "note", "updatedBy", "createdAt"]
+    },
+    "PublicTracking": {
+      "title": "PublicTracking",
+      "description": "PII-free tracking record accessible by exact tracking number",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackingNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "orderNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "originCountry": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "destinationCountry": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "shippingMethod": { "type": "string", "enum": ["air", "sea", "express"] },
+        "shipmentStatus": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "estimatedDeliveryDate": { "type": "string", "maxLength": 40 },
+        "historyCount": { "type": "number" },
+        "latestNote": { "type": "string", "maxLength": 500 },
+        "latestLocation": { "type": "string", "maxLength": 120 },
+        "history": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "customerId", "trackingNumber", "orderNumber", "originCountry", "destinationCountry", "shippingMethod", "shipmentStatus", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Payment transaction and receipt record",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "reference": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "receiptNumber": { "type": "string", "minLength": 4, "maxLength": 60 },
+        "amountNgn": { "type": "number" },
+        "amountUsd": { "type": "number" },
+        "provider": { "type": "string", "enum": ["bank_transfer", "cash", "manual"] },
+        "status": { "type": "string", "enum": ["pending", "success", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "paidAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "orderNumber", "customerId", "customerEmail", "reference", "receiptNumber", "amountNgn", "amountUsd", "provider", "status", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification for order and shipment milestones",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "type": { "type": "string", "enum": ["order", "payment", "shipment", "system"] },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "message", "type", "isRead", "createdAt"]
+    },
+    "WebsiteSettings": {
+      "title": "WebsiteSettings",
+      "description": "Global company and website configuration managed by owner",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 300 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsappNumber": { "type": "string", "maxLength": 40 },
+        "lagosAddress": { "type": "string", "maxLength": 300 },
+        "chinaAddress": { "type": "string", "maxLength": 300 },
+        "usaAddress": { "type": "string", "maxLength": 300 },
+        "ukAddress": { "type": "string", "maxLength": 300 },
+        "destinations": { "type": "array" },
+        "faqs": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyName", "email", "phone", "whatsappNumber", "lagosAddress", "updatedAt"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Customer inquiry submitted via the public Contact Us form",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["new", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "subject", "message", "status", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit log of administrative actions",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adminEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "adminEmail", "action", "targetType", "targetId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin role registry"
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles with role and suspension status"
+    },
+    "/users/{uid}/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/Address" },
+      "description": "Customer saved delivery addresses"
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Procurement product catalog"
+    },
+    "/shippingRates/{rateId}": {
+      "schema": { "$ref": "#/entities/ShippingRate" },
+      "description": "Owner-configured international freight rates"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer shipping and procurement orders"
+    },
+    "/orders/{orderId}/trackingHistory/{eventId}": {
+      "schema": { "$ref": "#/entities/TrackingEvent" },
+      "description": "Detailed shipment status history for an order"
+    },
+    "/tracking/{trackingNumber}": {
+      "schema": { "$ref": "#/entities/PublicTracking" },
+      "description": "PII-free public shipment tracking lookup documents keyed by tracking number or order number"
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Invoice settlement records and receipts"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User-scoped in-app notifications"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WebsiteSettings" },
+      "description": "Site configuration, hubs, destinations, and FAQs"
+    },
+    "/contactMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Public contact inquiries"
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable administrative audit logs"
+    }
+  }
+}
