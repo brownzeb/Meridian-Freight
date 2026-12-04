@@ -1,7 +1,9 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  EmailAuthProvider,
   User,
   createUserWithEmailAndPassword,
+  linkWithCredential,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -21,6 +23,7 @@ import {
   serverTimestamp,
   setDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -36,6 +39,7 @@ import {
   isBootstrapAdminEmail,
 } from '../lib/constants';
 import type {
+  AdminSetupState,
   AppNotification,
   Product,
   ShippingRate,
@@ -50,10 +54,18 @@ interface RegisterPayload {
   password: string;
 }
 
+interface CreateAdminPayload {
+  displayName: string;
+  email: string;
+  password: string;
+}
+
 interface AuthContextValue {
   firebaseUser: User | null;
   profile: UserProfile | null;
   isAdmin: boolean;
+  adminConfigured: boolean;
+  adminSetupChecked: boolean;
   isAuthReady: boolean;
   needsVerification: boolean;
   authError: string | null;
@@ -64,6 +76,11 @@ interface AuthContextValue {
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (payload: RegisterPayload) => Promise<{ needsVerification: boolean }>;
+  createAdminWithEmail: (
+    payload: CreateAdminPayload
+  ) => Promise<{ needsVerification: boolean }>;
+  completeAdminSetupForCurrentUser: () => Promise<void>;
+  linkEmailPasswordToCurrentUser: (password: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   refreshAuthUser: () => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<void>;
@@ -75,6 +92,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const PENDING_REG_STORAGE_KEY = 'meridian_pending_reg';
+const PENDING_ADMIN_SETUP_KEY = 'meridian_pending_admin_setup';
 
 function savePendingReg(uid: string, displayName: string, phone: string) {
   try {
@@ -100,6 +118,39 @@ function consumePendingReg(uid: string): { displayName?: string; phone?: string 
     // Ignore storage parse error
   }
   return {};
+}
+
+function savePendingAdminSetup(uid: string, displayName: string, email: string) {
+  try {
+    sessionStorage.setItem(
+      PENDING_ADMIN_SETUP_KEY,
+      JSON.stringify({ uid, displayName, email })
+    );
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+function peekPendingAdminSetup(uid: string): { displayName?: string; email?: string } | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_ADMIN_SETUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { uid?: string; displayName?: string; email?: string };
+    if (parsed.uid === uid) {
+      return { displayName: parsed.displayName, email: parsed.email };
+    }
+  } catch {
+    // Ignore storage parse error
+  }
+  return null;
+}
+
+function clearPendingAdminSetup() {
+  try {
+    sessionStorage.removeItem(PENDING_ADMIN_SETUP_KEY);
+  } catch {
+    // Ignore storage unavailability
+  }
 }
 
 function mapFirebaseAuthError(err: unknown): string {
@@ -133,6 +184,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminConfigured, setAdminConfigured] = useState(false);
+  const [adminSetupChecked, setAdminSetupChecked] = useState(false);
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [needsVerification, setNeedsVerification] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -255,7 +308,57 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     setNeedsVerification(false);
 
+    const pendingAdmin = peekPendingAdminSetup(user.uid);
+    const setupRef = doc(db, 'adminSetup', 'primary');
+    const setupSnap = await getDoc(setupRef);
+    const setupData = setupSnap.exists() ? (setupSnap.data() as AdminSetupState) : null;
+    const setupExists = Boolean(setupData?.initialized);
+    setAdminConfigured(setupExists);
+    setAdminSetupChecked(true);
+
     let adminFlag = isBootstrapAdminEmail(user.email);
+
+    if (pendingAdmin && !setupExists) {
+      const cleanEmail = (user.email || pendingAdmin.email || '').toLowerCase().slice(0, 160);
+      const cleanName = (
+        pendingAdmin.displayName ||
+        user.displayName ||
+        cleanEmail.split('@')[0] ||
+        'Administrator'
+      ).slice(0, 120);
+      const batch = writeBatch(db);
+      batch.set(setupRef, {
+        initialized: true,
+        primaryAdminUid: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'admins', user.uid), {
+        email: cleanEmail,
+        displayName: cleanName,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+      });
+      const existingUserSnap = await getDoc(doc(db, 'users', user.uid));
+      if (!existingUserSnap.exists()) {
+        batch.set(doc(db, 'users', user.uid), {
+          uid: user.uid,
+          displayName: cleanName,
+          email: cleanEmail,
+          phone: user.phoneNumber || '',
+          role: 'admin',
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      clearPendingAdminSetup();
+      setAdminConfigured(true);
+      adminFlag = true;
+    } else if (pendingAdmin && setupExists) {
+      clearPendingAdminSetup();
+    }
 
     if (!adminFlag) {
       const adminSnap = await getDoc(doc(db, 'admins', user.uid));
@@ -263,12 +366,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         adminFlag = true;
       }
     } else {
-      // Ensure bootstrapped admin UID also has an /admins/{uid} doc for auditing
       const adminRef = doc(db, 'admins', user.uid);
       const adminSnap = await getDoc(adminRef);
       if (!adminSnap.exists()) {
         await setDoc(adminRef, {
           email: (user.email || '').toLowerCase(),
+          displayName: (user.displayName || user.email?.split('@')[0] || 'Administrator').slice(
+            0,
+            120
+          ),
+          createdBy: user.uid,
           createdAt: serverTimestamp(),
         }).catch(() => undefined);
       }
@@ -337,6 +444,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     return () => unsubscribe();
+  }, []);
+
+  // Subscribe to single-admin setup lock document
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'adminSetup', 'primary'),
+      (snap) => {
+        const data = snap.exists() ? (snap.data() as AdminSetupState) : null;
+        setAdminConfigured(Boolean(data?.initialized));
+        setAdminSetupChecked(true);
+      },
+      (err) => {
+        console.warn('Admin setup check notice:', err.message);
+        setAdminSetupChecked(true);
+      }
+    );
+    return () => unsub();
   }, []);
 
   // Subscribe to public website settings
@@ -526,6 +650,111 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const createAdminWithEmail = async ({
+    displayName,
+    email,
+    password,
+  }: CreateAdminPayload): Promise<{ needsVerification: boolean }> => {
+    setAuthError(null);
+    const setupSnap = await getDoc(doc(db, 'adminSetup', 'primary'));
+    if (setupSnap.exists()) {
+      const msg = 'An administrator account is already registered. Please sign in with email and password.';
+      setAuthError(msg);
+      throw new Error(msg);
+    }
+    try {
+      const cleanName = displayName.trim().slice(0, 120) || 'Administrator';
+      const cleanEmail = email.trim().toLowerCase().slice(0, 160);
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      await updateProfile(cred.user, { displayName: cleanName });
+      savePendingAdminSetup(cred.user.uid, cleanName, cleanEmail);
+      await sendEmailVerification(cred.user);
+      setNeedsVerification(!cred.user.emailVerified);
+      return { needsVerification: !cred.user.emailVerified };
+    } catch (err) {
+      setAuthError(mapFirebaseAuthError(err));
+      throw err;
+    }
+  };
+
+  const completeAdminSetupForCurrentUser = async () => {
+    setAuthError(null);
+    const current = auth.currentUser;
+    if (!current || !current.emailVerified) {
+      const msg = 'Please sign in with a verified email address first.';
+      setAuthError(msg);
+      throw new Error(msg);
+    }
+    const setupRef = doc(db, 'adminSetup', 'primary');
+    try {
+      const setupSnap = await getDoc(setupRef);
+      if (setupSnap.exists()) {
+        const msg = 'An administrator account is already configured.';
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+      const cleanEmail = (current.email || '').toLowerCase().slice(0, 160);
+      const cleanName = (
+        current.displayName ||
+        cleanEmail.split('@')[0] ||
+        'Administrator'
+      ).slice(0, 120);
+      const batch = writeBatch(db);
+      batch.set(setupRef, {
+        initialized: true,
+        primaryAdminUid: current.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'admins', current.uid), {
+        email: cleanEmail,
+        displayName: cleanName,
+        createdBy: current.uid,
+        createdAt: serverTimestamp(),
+      });
+      const userSnap = await getDoc(doc(db, 'users', current.uid));
+      if (!userSnap.exists()) {
+        batch.set(doc(db, 'users', current.uid), {
+          uid: current.uid,
+          displayName: cleanName,
+          email: cleanEmail,
+          phone: current.phoneNumber || '',
+          role: 'admin',
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(doc(db, 'users', current.uid), {
+          role: 'admin',
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      clearPendingAdminSetup();
+      setAdminConfigured(true);
+      await syncSignedInUser(current);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'adminSetup/primary');
+    }
+  };
+
+  const linkEmailPasswordToCurrentUser = async (password: string) => {
+    const current = auth.currentUser;
+    if (!current || !current.email) {
+      throw new Error('No active user with an email address.');
+    }
+    try {
+      const credential = EmailAuthProvider.credential(current.email, password);
+      await linkWithCredential(current, credential);
+      await current.reload();
+      setFirebaseUser(auth.currentUser);
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+  };
+
   const resendVerificationEmail = async () => {
     setAuthError(null);
     if (!auth.currentUser) return;
@@ -574,6 +803,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       firebaseUser,
       profile,
       isAdmin,
+      adminConfigured,
+      adminSetupChecked,
       isAuthReady,
       needsVerification,
       authError,
@@ -584,6 +815,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signInWithGoogle,
       signInWithEmail,
       registerWithEmail,
+      createAdminWithEmail,
+      completeAdminSetupForCurrentUser,
+      linkEmailPasswordToCurrentUser,
       resendVerificationEmail,
       refreshAuthUser,
       sendPasswordReset,
@@ -595,6 +829,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       firebaseUser,
       profile,
       isAdmin,
+      adminConfigured,
+      adminSetupChecked,
       isAuthReady,
       needsVerification,
       authError,

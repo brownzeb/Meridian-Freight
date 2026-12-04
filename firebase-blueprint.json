@@ -1,11 +1,25 @@
 {
   "entities": {
+    "AdminSetup": {
+      "title": "AdminSetup",
+      "description": "Singleton bootstrap lock recording the single admin UID without PII",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "primaryAdminUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["initialized", "primaryAdminUid", "createdAt", "updatedAt"]
+    },
     "AdminUser": {
       "title": "AdminUser",
       "description": "Authorized platform administrator entry keyed by Firebase UID",
       "type": "object",
       "properties": {
         "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "createdAt"]
@@ -259,7 +273,7 @@
         "faqs": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["companyName", "email", "phone", "whatsappNumber", "lagosAddress", "updatedAt"]
+      "required": ["companyName", "email", "phone", "lagosAddress", "updatedAt"]
     },
     "ContactMessage": {
       "title": "ContactMessage",
@@ -293,6 +307,10 @@
     }
   },
   "firestore": {
+    "/adminSetup/{setupId}": {
+      "schema": { "$ref": "#/entities/AdminSetup" },
+      "description": "Singleton single-admin initialization record"
+    },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Authorized admin role registry"

@@ -18,6 +18,14 @@ export type ShippingMethod = 'air' | 'sea' | 'express';
 export type ApprovalStatus = 'pending_review' | 'approved' | 'rejected' | 'cancelled';
 export type PaymentStatus = 'unpaid' | 'pending' | 'paid' | 'failed';
 
+export interface AdminSetupState {
+  initialized: boolean;
+  adminUid?: string;
+  primaryAdminUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface UserProfile {
   uid: string;
   displayName: string;

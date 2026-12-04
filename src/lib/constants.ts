@@ -1,10 +1,8 @@
 import type { Product, ShippingRate, WebsiteSettings } from '../types/logistics';
 
-export const ADMIN_BOOTSTRAP_EMAIL = 'uzebebrown@gmail.com';
+export const ADMIN_BOOTSTRAP_EMAIL = 'accordionmusic630@gmail.com';
 export const ADMIN_BOOTSTRAP_EMAILS = [
-  'uzebebrown@gmail.com',
-  'uzebbrown@gmail.com',
-  'uzebbrown@gmil.com',
+  'accordionmusic630@gmail.com',
   'thomaspascal079@gmail.com',
 ] as const;
 

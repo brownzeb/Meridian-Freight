@@ -1215,7 +1215,7 @@ export function PublicSite({
               </h1>
               <p className="text-base text-slate-600">
                 Reach our New York/Newark headquarters or US &amp; European consolidation hubs by
-                phone, email, WhatsApp, or the inquiry form below.
+                phone, email, or the inquiry form below.
               </p>
             </div>
 
@@ -1281,7 +1281,7 @@ export function PublicSite({
                       />
                       <input
                         type="text"
-                        placeholder="Phone / WhatsApp"
+                        placeholder="Phone Number"
                         value={contactForm.phone}
                         onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
                         className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg"
@@ -1375,7 +1375,7 @@ export function PublicSite({
             </div>
           </div>
           <div className="space-y-2">
-            <p className="text-xs font-semibold text-white">Support Desk</p>
+            <p className="text-xs font-semibold text-white">Operations Desk</p>
             <p className="text-xs font-mono tabular-nums">{settings.phone}</p>
             <p className="text-xs">{settings.email}</p>
             <button

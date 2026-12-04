@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Check,
+  Clock,
   Copy,
   CreditCard,
   Download,
+  Eye,
   FileSpreadsheet,
   Home,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Mail,
@@ -65,6 +68,7 @@ import {
   type ShipmentStatus,
   type ShippingMethod,
   type ShippingRate,
+  type TrackingEvent,
   type WebsiteSettings,
 } from '../types/logistics';
 
@@ -161,14 +165,27 @@ async function syncPublicTrackingDocs(payload: SyncTrackingPayload): Promise<voi
 }
 
 export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
-  const { firebaseUser, profile, settings, products, shippingRates, seedDefaultCatalog, logout } =
-    useAuth();
+  const {
+    firebaseUser,
+    profile,
+    settings,
+    products,
+    shippingRates,
+    seedDefaultCatalog,
+    linkEmailPasswordToCurrentUser,
+    sendPasswordReset,
+    logout,
+  } = useAuth();
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [orders, setOrders] = useState<Order[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [auditLogs, setAuditLogs] = useState<ActivityLog[]>([]);
+  const [adminActionNotice, setAdminActionNotice] = useState<string | null>(null);
+  const [adminActionError, setAdminActionError] = useState<string | null>(null);
+  const [linkPassword, setLinkPassword] = useState('');
+  const [linkingPassword, setLinkingPassword] = useState(false);
   const [integrations, setIntegrations] = useState({
     resendConfigured: false,
     cloudinaryConfigured: false,
@@ -253,6 +270,9 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
 
   // Payment filter & manual recording
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'pending' | 'success' | 'failed'>('all');
+  const [invoiceOrderFilter, setInvoiceOrderFilter] = useState<'all' | PaymentStatus>('all');
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+  const [activeOrderHistory, setActiveOrderHistory] = useState<TrackingEvent[]>([]);
   const [manualPaymentForm, setManualPaymentForm] = useState({
     provider: 'bank_transfer' as PaymentRecord['provider'],
     reference: '',
@@ -342,6 +362,43 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
       unsubLogs();
     };
   }, []);
+
+  useEffect(() => {
+    if (!activeOrder?.id) {
+      setActiveOrderHistory([]);
+      return;
+    }
+
+    const unsubHistory = onSnapshot(
+      collection(db, 'orders', activeOrder.id, 'trackingHistory'),
+      (snap) => {
+        const events = snap.docs.map((d) => ({
+          ...(d.data() as Omit<TrackingEvent, 'id'>),
+          id: d.id,
+        }));
+        events.sort((a, b) => {
+          const ta =
+            typeof a.createdAt === 'object' && a.createdAt && 'toMillis' in a.createdAt
+              ? (a.createdAt as { toMillis: () => number }).toMillis()
+              : 0;
+          const tb =
+            typeof b.createdAt === 'object' && b.createdAt && 'toMillis' in b.createdAt
+              ? (b.createdAt as { toMillis: () => number }).toMillis()
+              : 0;
+          return tb - ta;
+        });
+        setActiveOrderHistory(events);
+      },
+      (err) =>
+        handleFirestoreError(
+          err,
+          OperationType.LIST,
+          `orders/${activeOrder.id}/trackingHistory`
+        )
+    );
+
+    return () => unsubHistory();
+  }, [activeOrder?.id]);
 
   // Automatically backfill dual-keyed /tracking/{trackingNumber} & /tracking/{orderNumber} docs for existing orders
   useEffect(() => {
@@ -517,6 +574,28 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
       location: fallbackLoc,
       note: '',
     });
+  };
+
+  const handleOpenOrderForPayment = async (p: PaymentRecord) => {
+    setPaymentNotice(null);
+    const localMatch = orders.find(
+      (o) => o.id === p.orderId || o.orderNumber === p.orderNumber
+    );
+    if (localMatch) {
+      openOrderDrawer(localMatch);
+      return;
+    }
+
+    try {
+      const snap = await getDoc(doc(db, 'orders', p.orderId));
+      if (snap.exists()) {
+        openOrderDrawer({ ...(snap.data() as Omit<Order, 'id'>), id: snap.id });
+      } else {
+        setPaymentNotice(`Order ${p.orderNumber} could not be found — it may have been deleted.`);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `orders/${p.orderId}`);
+    }
   };
 
   const stats = useMemo(() => {
@@ -916,7 +995,7 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
         message:
           status === 'approved'
             ? `Your order for ${ord.productName} has been approved. Your itemized invoice is ready for wire or bank settlement.`
-            : `Your order ${ord.orderNumber} was declined. Review notes or contact support.`,
+            : `Your order ${ord.orderNumber} was declined. Review notes or contact our operations team.`,
         type: 'order',
         orderId: ord.id,
         isRead: false,
@@ -931,7 +1010,7 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
           bodyText:
             status === 'approved'
               ? `Your shipment for ${ord.productName} is approved and ready for invoice settlement.`
-              : `Your shipment order ${ord.orderNumber} could not be processed. Please contact support.`,
+              : `Your shipment order ${ord.orderNumber} could not be processed. Please contact our operations team.`,
           orderNumber: ord.orderNumber,
           trackingNumber: ord.trackingNumber,
         });
@@ -1340,7 +1419,7 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
           </div>
           <div className="flex items-center gap-3">
             <span className="text-xs text-slate-500 hidden sm:inline">
-              Administrator: {profile?.email}
+              {profile?.email || firebaseUser?.email}
             </span>
           </div>
         </header>
@@ -1544,7 +1623,11 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredOrders.map((ord) => (
-                        <tr key={ord.id} className="hover:bg-slate-50">
+                        <tr
+                          key={ord.id}
+                          onClick={() => openOrderDrawer(ord)}
+                          className="hover:bg-slate-50 cursor-pointer transition-colors"
+                        >
                           <td className="py-3 px-4">
                             <p className="font-mono font-semibold text-slate-900">
                               {ord.orderNumber}
@@ -1578,7 +1661,10 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
                           <td className="py-3 px-4 text-right">
                             <button
                               type="button"
-                              onClick={() => openOrderDrawer(ord)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openOrderDrawer(ord);
+                              }}
                               className="px-3 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"
                             >
                               Edit / Location
@@ -1793,86 +1879,261 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
 
           {/* INVOICE & PAYMENT RECORDS */}
           {tab === 'payments' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900">Invoice &amp; Payment Records</h1>
-                  <p className="text-xs text-slate-500">
-                    Record bank transfer, cash, or manual invoice settlements directly from Orders or below.
-                  </p>
+            <div className="space-y-6">
+              {paymentNotice && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2">
+                  <span>{paymentNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentNotice(null)}
+                    className="text-amber-700 hover:text-amber-900 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <div className="flex gap-1 p-1 bg-slate-200/70 rounded-lg">
-                  {(['all', 'pending', 'success', 'failed'] as const).map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      onClick={() => setPaymentFilter(f)}
-                      className={`px-3 py-1 text-xs font-semibold rounded-md capitalize cursor-pointer ${
-                        paymentFilter === f ? 'bg-white text-slate-900' : 'text-slate-600'
-                      }`}
-                    >
-                      {f}
-                    </button>
-                  ))}
+              )}
+
+              {/* Order Invoices Table */}
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-xl font-bold text-slate-900">Invoice Orders</h1>
+                    <p className="text-xs text-slate-500">
+                      Click any invoice order row below to view full shipment details, current location, and tracking history.
+                    </p>
+                  </div>
+                  <div className="flex gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
+                    {(['all', 'unpaid', 'pending', 'paid', 'failed'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setInvoiceOrderFilter(f)}
+                        className={`px-3 py-1 text-xs font-semibold rounded-md capitalize cursor-pointer ${
+                          invoiceOrderFilter === f ? 'bg-white text-slate-900' : 'text-slate-600'
+                        }`}
+                      >
+                        {f}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs sm:text-sm">
+                      <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-3 px-4 font-semibold">Invoice / Order</th>
+                          <th className="py-3 px-4 font-semibold">Customer &amp; Cargo</th>
+                          <th className="py-3 px-4 font-semibold">Corridor</th>
+                          <th className="py-3 px-4 font-semibold">Shipment Stage &amp; Location</th>
+                          <th className="py-3 px-4 font-semibold">Invoice Status</th>
+                          <th className="py-3 px-4 font-semibold text-right">Total</th>
+                          <th className="py-3 px-4 font-semibold text-right">Details</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {orders
+                          .filter(
+                            (ord) =>
+                              invoiceOrderFilter === 'all' ||
+                              ord.paymentStatus === invoiceOrderFilter
+                          )
+                          .map((ord) => (
+                            <tr
+                              key={ord.id}
+                              onClick={() => openOrderDrawer(ord)}
+                              className="hover:bg-slate-50 cursor-pointer transition-colors"
+                            >
+                              <td className="py-3 px-4">
+                                <p className="font-mono font-semibold text-slate-900">
+                                  {ord.orderNumber}
+                                </p>
+                                <p className="font-mono text-xs text-slate-500">
+                                  {ord.trackingNumber}
+                                </p>
+                              </td>
+                              <td className="py-3 px-4">
+                                <p className="font-medium text-slate-900 truncate max-w-[200px]">
+                                  {ord.productName}
+                                </p>
+                                <p className="text-xs text-slate-500">
+                                  {ord.customerName} · {ord.customerEmail}
+                                </p>
+                              </td>
+                              <td className="py-3 px-4 text-xs capitalize">
+                                {ord.originCountry} → {ord.destinationCountry} ({ord.shippingMethod})
+                              </td>
+                              <td className="py-3 px-4 text-xs">
+                                <p className="font-semibold text-slate-900">{ord.shipmentStatus}</p>
+                                <p className="text-slate-500 flex items-center gap-1 mt-0.5">
+                                  <MapPin className="w-3 h-3 text-orange-600 shrink-0" />
+                                  <span>{ord.currentLocation || `${ord.originCountry} Hub`}</span>
+                                </p>
+                              </td>
+                              <td className="py-3 px-4">
+                                <span
+                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold capitalize ${
+                                    ord.paymentStatus === 'paid'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : ord.paymentStatus === 'pending'
+                                        ? 'bg-amber-50 text-amber-700'
+                                        : ord.paymentStatus === 'failed'
+                                          ? 'bg-red-50 text-red-700'
+                                          : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {ord.paymentStatus}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                                {formatUsd(ord.totalCostUsd)}
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openOrderDrawer(ord);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>View Shipment</span>
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        {orders.filter(
+                          (ord) =>
+                            invoiceOrderFilter === 'all' ||
+                            ord.paymentStatus === invoiceOrderFilter
+                        ).length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="py-8 px-4 text-center text-xs text-slate-500">
+                              No invoice orders match this filter.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs sm:text-sm">
-                    <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
-                      <tr>
-                        <th className="py-3 px-4 font-semibold">Receipt</th>
-                        <th className="py-3 px-4 font-semibold">Order</th>
-                        <th className="py-3 px-4 font-semibold">Customer</th>
-                        <th className="py-3 px-4 font-semibold">Method / Ref</th>
-                        <th className="py-3 px-4 font-semibold">Status</th>
-                        <th className="py-3 px-4 font-semibold text-right">Amount</th>
-                        <th className="py-3 px-4 font-semibold text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {payments
-                        .filter((p) => paymentFilter === 'all' || p.status === paymentFilter)
-                        .map((p) => (
-                          <tr key={p.id}>
-                            <td className="py-3 px-4 font-mono">{p.receiptNumber}</td>
-                            <td className="py-3 px-4 font-mono">{p.orderNumber}</td>
-                            <td className="py-3 px-4 text-slate-600">{p.customerEmail}</td>
-                            <td className="py-3 px-4 font-mono text-xs">
-                              <span className="capitalize font-sans text-slate-700 mr-1.5">
-                                {p.provider.replace('_', ' ')}
-                              </span>
-                              · {p.reference}
-                            </td>
-                            <td className="py-3 px-4 capitalize font-semibold">{p.status}</td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">
-                              {formatUsd(p.amountUsd)}
-                            </td>
-                            <td className="py-3 px-4 text-right space-x-2">
-                              {p.status !== 'success' && (
+              {/* Settlement Receipts Table */}
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">Payment Settlement Receipts</h2>
+                    <p className="text-xs text-slate-500">
+                      Click any receipt row to inspect the linked shipment order and tracking progress.
+                    </p>
+                  </div>
+                  <div className="flex gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
+                    {(['all', 'pending', 'success', 'failed'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setPaymentFilter(f)}
+                        className={`px-3 py-1 text-xs font-semibold rounded-md capitalize cursor-pointer ${
+                          paymentFilter === f ? 'bg-white text-slate-900' : 'text-slate-600'
+                        }`}
+                      >
+                        {f}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs sm:text-sm">
+                      <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-3 px-4 font-semibold">Receipt</th>
+                          <th className="py-3 px-4 font-semibold">Order</th>
+                          <th className="py-3 px-4 font-semibold">Customer</th>
+                          <th className="py-3 px-4 font-semibold">Method / Ref</th>
+                          <th className="py-3 px-4 font-semibold">Status</th>
+                          <th className="py-3 px-4 font-semibold text-right">Amount</th>
+                          <th className="py-3 px-4 font-semibold text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {payments
+                          .filter((p) => paymentFilter === 'all' || p.status === paymentFilter)
+                          .map((p) => (
+                            <tr
+                              key={p.id}
+                              onClick={() => void handleOpenOrderForPayment(p)}
+                              className="hover:bg-slate-50 cursor-pointer transition-colors"
+                            >
+                              <td className="py-3 px-4 font-mono">{p.receiptNumber}</td>
+                              <td className="py-3 px-4 font-mono font-semibold text-slate-900">
+                                {p.orderNumber}
+                              </td>
+                              <td className="py-3 px-4 text-slate-600">{p.customerEmail}</td>
+                              <td className="py-3 px-4 font-mono text-xs">
+                                <span className="capitalize font-sans text-slate-700 mr-1.5">
+                                  {p.provider.replace('_', ' ')}
+                                </span>
+                                · {p.reference}
+                              </td>
+                              <td className="py-3 px-4 capitalize font-semibold">{p.status}</td>
+                              <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">
+                                {formatUsd(p.amountUsd)}
+                              </td>
+                              <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                                 <button
                                   type="button"
-                                  onClick={() => void handleUpdatePaymentStatus(p, 'success')}
-                                  className="px-3 py-1 text-xs font-semibold bg-emerald-600 text-white rounded cursor-pointer"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleOpenOrderForPayment(p);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 rounded cursor-pointer"
                                 >
-                                  Mark Paid
+                                  <Eye className="w-3 h-3" />
+                                  <span>Shipment</span>
                                 </button>
-                              )}
-                              {p.status === 'pending' && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleUpdatePaymentStatus(p, 'failed')}
-                                  className="px-3 py-1 text-xs font-semibold bg-red-50 text-red-700 rounded cursor-pointer"
-                                >
-                                  Decline
-                                </button>
-                              )}
+                                {p.status !== 'success' && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleUpdatePaymentStatus(p, 'success');
+                                    }}
+                                    className="px-3 py-1 text-xs font-semibold bg-emerald-600 text-white rounded cursor-pointer"
+                                  >
+                                    Mark Paid
+                                  </button>
+                                )}
+                                {p.status === 'pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleUpdatePaymentStatus(p, 'failed');
+                                    }}
+                                    className="px-3 py-1 text-xs font-semibold bg-red-50 text-red-700 rounded cursor-pointer"
+                                  >
+                                    Decline
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        {payments.filter((p) => paymentFilter === 'all' || p.status === paymentFilter)
+                          .length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="py-8 px-4 text-center text-xs text-slate-500">
+                              No settlement receipts recorded yet.
                             </td>
                           </tr>
-                        ))}
-                    </tbody>
-                  </table>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2030,10 +2291,10 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
           {tab === 'settings' && (
             <div className="grid lg:grid-cols-12 gap-6">
               <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                <h1 className="text-xl font-bold text-slate-900">Website &amp; Support Settings</h1>
+                <h1 className="text-xl font-bold text-slate-900">Website Settings</h1>
                 <form onSubmit={handleSaveSettings} className="space-y-4">
                   <div className="grid sm:grid-cols-2 gap-4">
-                    <div>
+                    <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Company Name
                       </label>
@@ -2043,20 +2304,6 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
                         value={siteForm.companyName}
                         onChange={(e) => setSiteForm({ ...siteForm, companyName: e.target.value })}
                         className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        WhatsApp Support Number
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={siteForm.whatsappNumber}
-                        onChange={(e) =>
-                          setSiteForm({ ...siteForm, whatsappNumber: e.target.value })
-                        }
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
                       />
                     </div>
                     <div>
@@ -2174,44 +2421,160 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
                 </div>
               </div>
 
-              <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <Mail className="w-4 h-4 text-orange-600" />
-                    <span>Contact Us Inquiries</span>
-                  </h2>
-                  <span className="text-xs text-slate-500">{messages.length}</span>
-                </div>
-                {messages.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-500">
-                    No customer inquiries received yet.
+              <div className="lg:col-span-5 space-y-6">
+                <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <Mail className="w-4 h-4 text-orange-600" />
+                      <span>Contact Us Inquiries</span>
+                    </h2>
+                    <span className="text-xs text-slate-500">{messages.length}</span>
                   </div>
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {messages.map((m) => (
-                      <div key={m.id} className="p-4 space-y-2 text-xs">
-                        <div className="flex items-center justify-between">
-                          <p className="font-bold text-slate-900">{m.subject}</p>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void updateDoc(doc(db, 'contactMessages', m.id), {
-                                status: m.status === 'new' ? 'resolved' : 'new',
-                              })
-                            }
-                            className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 capitalize cursor-pointer"
-                          >
-                            {m.status}
-                          </button>
+                  {messages.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500">
+                      No customer inquiries received yet.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {messages.map((m) => (
+                        <div key={m.id} className="p-4 space-y-2 text-xs">
+                          <div className="flex items-center justify-between">
+                            <p className="font-bold text-slate-900">{m.subject}</p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void updateDoc(doc(db, 'contactMessages', m.id), {
+                                  status: m.status === 'new' ? 'resolved' : 'new',
+                                })
+                              }
+                              className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 capitalize cursor-pointer"
+                            >
+                              {m.status}
+                            </button>
+                          </div>
+                          <p className="text-slate-600">{m.message}</p>
+                          <p className="text-slate-400">
+                            {m.name} · {m.email} {m.phone ? `· ${m.phone}` : ''}
+                          </p>
                         </div>
-                        <p className="text-slate-600">{m.message}</p>
-                        <p className="text-slate-400">
-                          {m.name} · {m.email} {m.phone ? `· ${m.phone}` : ''}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Admin Email & Password Credentials */}
+                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3 text-xs">
+                  <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-orange-600" />
+                    <span>Admin Email &amp; Password Login</span>
+                  </h2>
+                  {adminActionNotice && (
+                    <div className="p-2.5 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-900 flex items-center justify-between gap-2">
+                      <span>{adminActionNotice}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAdminActionNotice(null)}
+                        className="underline font-semibold cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                  {adminActionError && (
+                    <div className="p-2.5 rounded-lg border bg-red-50 border-red-200 text-red-900 flex items-center justify-between gap-2">
+                      <span>{adminActionError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAdminActionError(null)}
+                        className="underline font-semibold cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                  {firebaseUser?.providerData.some((p) => p.providerId === 'password') ? (
+                    <div className="space-y-3">
+                      <p className="text-slate-600">
+                        Email &amp; Password sign-in is active for{' '}
+                        <strong className="text-slate-900">{firebaseUser.email}</strong>.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!firebaseUser.email) return;
+                          setAdminActionError(null);
+                          setAdminActionNotice(null);
+                          try {
+                            await sendPasswordReset(firebaseUser.email);
+                            setAdminActionNotice(
+                              `Password reset link sent to ${firebaseUser.email}.`
+                            );
+                          } catch (err) {
+                            setAdminActionError(
+                              err instanceof Error
+                                ? err.message
+                                : 'Unable to send password reset email.'
+                            );
+                          }
+                        }}
+                        className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold rounded-lg cursor-pointer"
+                      >
+                        Send Password Reset Email
+                      </button>
+                    </div>
+                  ) : (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setAdminActionError(null);
+                        setAdminActionNotice(null);
+                        if (linkPassword.length < 6) {
+                          setAdminActionError('Password must be at least 6 characters.');
+                          return;
+                        }
+                        setLinkingPassword(true);
+                        try {
+                          await linkEmailPasswordToCurrentUser(linkPassword);
+                          setLinkPassword('');
+                          setAdminActionNotice(
+                            `Password login enabled for ${firebaseUser?.email}.`
+                          );
+                        } catch (err) {
+                          setAdminActionError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Unable to link password. Try signing out and back in first.'
+                          );
+                        } finally {
+                          setLinkingPassword(false);
+                        }
+                      }}
+                      className="space-y-2.5"
+                    >
+                      <p className="text-slate-600">
+                        Set a password for{' '}
+                        <strong className="text-slate-900">{firebaseUser?.email}</strong> to sign
+                        in directly with email and password.
+                      </p>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        placeholder="New password (min. 6 characters)"
+                        value={linkPassword}
+                        onChange={(e) => setLinkPassword(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                      />
+                      <button
+                        type="submit"
+                        disabled={linkingPassword}
+                        className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg disabled:opacity-60 cursor-pointer"
+                      >
+                        {linkingPassword ? 'Saving...' : 'Enable Email & Password Login'}
+                      </button>
+                    </form>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -2307,6 +2670,136 @@ export function AdminDashboard({ onBackToSite }: AdminDashboardProps) {
                   Delete
                 </button>
               </div>
+            </div>
+
+            {/* Shipment Details Overview */}
+            <div className="border border-slate-200 rounded-xl p-4 space-y-4 bg-white">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <img
+                    src={sanitizeUrl(activeOrder.imageUrl) || ASSETS.warehouseHub}
+                    alt={activeOrder.productName}
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100"
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-orange-50 text-orange-800 text-[11px] font-semibold">
+                        <Truck className="w-3 h-3" />
+                        <span>{activeOrder.shipmentStatus}</span>
+                      </span>
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        {activeOrder.shippingMethod} Freight
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {activeOrder.productName}
+                    </p>
+                    {activeOrder.description && (
+                      <p className="text-xs text-slate-600 line-clamp-2">
+                        {activeOrder.description}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-[11px] text-slate-500">Invoice Total</p>
+                  <p className="text-base font-bold font-mono tabular-nums text-slate-900">
+                    {formatUsd(activeOrder.totalCostUsd)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100 text-xs">
+                <div className="space-y-0.5">
+                  <p className="text-[11px] text-slate-500">Corridor &amp; Current Location</p>
+                  <p className="font-semibold text-slate-900">
+                    {activeOrder.originCountry} → {activeOrder.destinationCountry}
+                  </p>
+                  <p className="text-slate-600 flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                    <span>{activeOrder.currentLocation || `${activeOrder.originCountry} Hub`}</span>
+                  </p>
+                </div>
+                <div className="space-y-0.5">
+                  <p className="text-[11px] text-slate-500">Cargo Specifications</p>
+                  <p className="font-semibold text-slate-900 font-mono tabular-nums">
+                    {activeOrder.weightKg} kg · Qty {activeOrder.quantity}
+                  </p>
+                  <p className="text-slate-600">
+                    Declared Value: {formatUsd(activeOrder.declaredValueUsd)} · ETA:{' '}
+                    {activeOrder.estimatedDeliveryDate || 'Pending'}
+                  </p>
+                </div>
+                <div className="space-y-0.5">
+                  <p className="text-[11px] text-slate-500">Recipient &amp; Destination Address</p>
+                  <p className="font-semibold text-slate-900">
+                    {activeOrder.recipientName} ({activeOrder.recipientPhone})
+                  </p>
+                  <p className="text-slate-600">
+                    {activeOrder.deliveryAddress || 'No street address supplied'}
+                  </p>
+                </div>
+                <div className="space-y-0.5">
+                  <p className="text-[11px] text-slate-500">Invoice Breakdown</p>
+                  <p className="font-mono tabular-nums text-slate-900">
+                    Freight: {formatUsd(activeOrder.shippingCostUsd)} · Handling:{' '}
+                    {formatUsd(activeOrder.handlingFeeUsd)}
+                  </p>
+                  <p className="text-slate-600">
+                    Customer: {activeOrder.customerName}
+                    {activeOrder.customerPhone ? ` · ${activeOrder.customerPhone}` : ''}
+                  </p>
+                </div>
+                {activeOrder.instructions && (
+                  <div className="sm:col-span-2 bg-slate-50 rounded-lg p-2.5 text-slate-700">
+                    <span className="font-semibold text-slate-900">Customer Instructions: </span>
+                    {activeOrder.instructions}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Shipment Tracking History */}
+            <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-white">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-orange-600" />
+                  <span>Shipment Tracking History</span>
+                </h3>
+                <span className="text-[11px] font-mono text-slate-500">
+                  {activeOrderHistory.length} event{activeOrderHistory.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              {activeOrderHistory.length > 0 ? (
+                <div className="space-y-3 border-l-2 border-slate-200 ml-2 pl-4">
+                  {activeOrderHistory.map((evt, idx) => (
+                    <div key={evt.id || `${evt.status}-${idx}`} className="relative text-xs">
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full absolute -left-[21px] top-1 ${
+                          idx === 0 ? 'bg-orange-600' : 'bg-slate-300'
+                        }`}
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-semibold text-slate-900">{evt.status}</p>
+                        <span className="text-[11px] text-slate-500 font-mono">
+                          {formatTimestamp(evt.createdAt)}
+                        </span>
+                      </div>
+                      <p className="text-slate-700 font-medium flex items-center gap-1 mt-0.5">
+                        <MapPin className="w-3 h-3 text-orange-600 shrink-0" />
+                        <span>{evt.location}</span>
+                      </p>
+                      {evt.note && <p className="text-slate-500 mt-0.5">{evt.note}</p>}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  No milestone events logged yet. Use the update form below to post the first checkpoint.
+                </p>
+              )}
             </div>
 
             {/* Update Product Location & Shipment Stage (12 stages) */}
