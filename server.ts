@@ -43,6 +43,21 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function normalizeEnvValue(val?: string): string {
+  if (!val) return '';
+  return val.trim().replace(/^['"]|['"]$/g, '').trim();
+}
+
+function getValidResendKey(): string | null {
+  const key = normalizeEnvValue(process.env.RESEND_API_KEY);
+  if (!key) return null;
+  if (/MY_|YOUR_|PLACEHOLDER|EXAMPLE|RESEND_API_KEY/i.test(key)) return null;
+  if (!/^re_[A-Za-z0-9_-]{8,}$/.test(key)) return null;
+  return key;
+}
+
+let lastRejectedResendKey = '';
+
 async function startServer() {
   const app = express();
 
@@ -63,12 +78,13 @@ async function startServer() {
 
   // Integration readiness flags (booleans only, never expose keys)
   app.get('/api/integrations/status', (_req, res) => {
+    const resendKey = getValidResendKey();
     res.json({
-      resendConfigured: Boolean(process.env.RESEND_API_KEY),
+      resendConfigured: Boolean(resendKey && resendKey !== lastRejectedResendKey),
       cloudinaryConfigured: Boolean(
-        process.env.CLOUDINARY_CLOUD_NAME &&
-          process.env.CLOUDINARY_API_KEY &&
-          process.env.CLOUDINARY_API_SECRET
+        normalizeEnvValue(process.env.CLOUDINARY_CLOUD_NAME) &&
+          normalizeEnvValue(process.env.CLOUDINARY_API_KEY) &&
+          normalizeEnvValue(process.env.CLOUDINARY_API_SECRET)
       ),
     });
   });
@@ -98,9 +114,9 @@ async function startServer() {
           ? folder
           : 'cargo';
 
-      const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-      const apiKey = process.env.CLOUDINARY_API_KEY;
-      const apiSecret = process.env.CLOUDINARY_API_SECRET;
+      const cloudName = normalizeEnvValue(process.env.CLOUDINARY_CLOUD_NAME);
+      const apiKey = normalizeEnvValue(process.env.CLOUDINARY_API_KEY);
+      const apiSecret = normalizeEnvValue(process.env.CLOUDINARY_API_SECRET);
 
       if (cloudName && apiKey && apiSecret) {
         const timestamp = Math.floor(Date.now() / 1000);
@@ -197,13 +213,15 @@ async function startServer() {
         </div>
       `;
 
-      const resendKey = process.env.RESEND_API_KEY;
-      const fromEmail = process.env.RESEND_FROM_EMAIL || 'Meridian Freight <onboarding@resend.dev>';
-      if (!resendKey) {
+      const resendKey = getValidResendKey();
+      const rawFrom = normalizeEnvValue(process.env.RESEND_FROM_EMAIL);
+      const fromEmail = rawFrom || 'Meridian Freight <onboarding@resend.dev>';
+
+      if (!resendKey || resendKey === lastRejectedResendKey) {
         return res.json({
           sent: false,
           mode: 'preview',
-          message: 'RESEND_API_KEY not set; notification recorded in-app.',
+          message: 'Valid RESEND_API_KEY not configured; notification recorded in-app.',
         });
       }
 
@@ -223,15 +241,26 @@ async function startServer() {
 
       if (!emailRes.ok) {
         const errText = await emailRes.text();
-        console.error('Resend API error:', errText);
-        return res.status(502).json({ error: 'Email service returned an error.' });
+        if (emailRes.status === 400 || emailRes.status === 401 || emailRes.status === 403) {
+          lastRejectedResendKey = resendKey;
+        }
+        console.warn(`Resend email skipped (${emailRes.status}):`, errText);
+        return res.json({
+          sent: false,
+          mode: 'fallback',
+          message: 'Email delivery skipped because Resend rejected the key or sender; notification recorded in-app.',
+        });
       }
 
       const data = await emailRes.json();
       return res.json({ sent: true, mode: 'live', data });
     } catch (error) {
-      console.error('Email dispatch error:', error);
-      return res.status(500).json({ error: 'Failed to dispatch notification email.' });
+      console.warn('Email dispatch fallback:', error);
+      return res.json({
+        sent: false,
+        mode: 'fallback',
+        message: 'Notification recorded in-app.',
+      });
     }
   });
 
